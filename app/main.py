@@ -1,8 +1,13 @@
+import os
+import secrets
+
+from dotenv import load_dotenv
+from fastapi import Depends, HTTPException, FastAPI
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from contextlib import asynccontextmanager
 
 import httpx
-from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 from app.database import (
@@ -23,6 +28,32 @@ OLLAMA_URL = "http://127.0.0.1:11434/api/chat"
 MODEL = "llama3.2:1b"
 
 
+load_dotenv()
+
+API_TOKEN = os.getenv("TOKEN")
+bearer_scheme = HTTPBearer(auto_error=False)
+
+
+def verificar_token(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+):
+    if not API_TOKEN:
+        raise HTTPException(
+            status_code=503,
+            detail="Token da API não configurado.",
+        )
+
+    if credentials is None or not secrets.compare_digest(
+        credentials.credentials, API_TOKEN
+    ):
+        raise HTTPException(
+            status_code=401,
+            detail="Token ausente ou inválido.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
@@ -34,6 +65,7 @@ app = FastAPI(
     description="API local de assistente pessoal com memória persistente.",
     version="0.2.0",
     lifespan=lifespan,
+    dependencies=[Depends(verificar_token)]
 )
 
 
@@ -189,7 +221,6 @@ async def delete_all_memories():
         "success": True,
         "message": "Todas as memórias foram apagadas.",
     }
-
 
 @app.delete("/v1/memories/{memory_id}")
 async def delete_one_memory(memory_id: int):
